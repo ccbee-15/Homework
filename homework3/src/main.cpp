@@ -1,12 +1,14 @@
 #include <cmath>
+#include <cstddef>
 #include <iostream>
+#include <stdexcept>
 using namespace std;
 
 struct Term {
-    int coef;
+    double coef;
     int exp;
 
-    Term(int c = 0, int e = 0) : coef(c), exp(e) {}
+    Term(double c = 0, int e = 0) : coef(c), exp(e) {}
 };
 
 template <class T>
@@ -35,8 +37,38 @@ public:
         return *this;
     }
 
+    ChainIterator operator++(int) {
+        ChainIterator previous = *this;
+        ++(*this);
+        return previous;
+    }
+
+    bool operator==(const ChainIterator& other) const {
+        return current == other.current;
+    }
+
     bool operator!=(const ChainIterator& other) const {
-        return current != other.current;
+        return !(*this == other);
+    }
+
+    std::ptrdiff_t operator-(const ChainIterator& other) const {
+        if (*this == other) {
+            return 0;
+        }
+
+        ChainNode<T>* node = other.current;
+        std::ptrdiff_t steps = 0;
+        while (node != nullptr) {
+            node = node->link;
+            ++steps;
+            if (node == current) {
+                return steps;
+            }
+            if (node == other.current) {
+                break;
+            }
+        }
+        throw std::out_of_range("Iterators are not in the same chain");
     }
 };
 
@@ -44,6 +76,7 @@ template <class T>
 class Chain {
 private:
     ChainNode<T>* header;
+    ChainNode<T>* tail;
     int length;
     static ChainNode<T>* available;
 
@@ -69,24 +102,21 @@ public:
     Chain() {
         header = GetNode();
         header->link = header;
+        tail = header;
         length = 0;
     }
 
     Chain(const Chain& other) : Chain() {
-        ChainNode<T>* last = header;
         for (iterator it = other.Begin(); it != other.End(); ++it) {
-            InsertAfter(last, *it);
-            last = last->link;
+            InsertAfter(tail, *it);
         }
     }
 
     Chain& operator=(const Chain& other) {
         if (this != &other) {
             Clear();
-            ChainNode<T>* last = header;
             for (iterator it = other.Begin(); it != other.End(); ++it) {
-                InsertAfter(last, *it);
-                last = last->link;
+                InsertAfter(tail, *it);
             }
         }
         return *this;
@@ -98,12 +128,21 @@ public:
     }
 
     void Clear() {
-        while (header->link != header)
-            EraseAfter(header);
+        if (tail == header)
+            return;
+
+        tail->link = available;
+        available = header->link;
+        header->link = header;
+        tail = header;
+        length = 0;
     }
 
     void InsertAfter(ChainNode<T>* previous, const T& value) {
-        previous->link = GetNode(value, previous->link);
+        ChainNode<T>* inserted = GetNode(value, previous->link);
+        previous->link = inserted;
+        if (previous == tail)
+            tail = inserted;
         length++;
     }
 
@@ -112,6 +151,8 @@ public:
         if (removed == header)
             return;
         previous->link = removed->link;
+        if (removed == tail)
+            tail = previous;
         ReturnNode(removed);
         length--;
     }
@@ -153,7 +194,7 @@ public:
         terms.Clear();
     }
 
-    void AddTerm(int coef, int exp) {
+    void AddTerm(double coef, int exp) {
         if (coef == 0)
             return;
 
@@ -201,12 +242,16 @@ public:
         return result;
     }
 
-    float Evaluate(float x) const {
-        float value = 0;
+    double Evaluate(double x) const {
+        double value = 0;
         for (typename Chain<T>::iterator it = terms.Begin();
              it != terms.End(); ++it)
             value += it->coef * pow(x, it->exp);
         return value;
+    }
+
+    double operator()(double x) const {
+        return Evaluate(x);
     }
 
     friend istream& operator>>(istream& in, Polynomial& p) {
@@ -216,7 +261,8 @@ public:
 
         p.terms.Clear();
         for (int i = 0; i < count; i++) {
-            int coef, exp;
+            double coef;
+            int exp;
             if (!(in >> coef >> exp))
                 return in;
             p.AddTerm(coef, exp);
@@ -256,13 +302,13 @@ int Run() {
     cout << "A - B = " << a - b << '\n';
     cout << "A * B = " << a * b << '\n';
 
-    float x;
+    double x;
     cout << "Enter x: ";
     if (!(cin >> x))
         return 1;
 
-    cout << "A(" << x << ") = " << a.Evaluate(x) << '\n';
-    cout << "B(" << x << ") = " << b.Evaluate(x) << '\n';
+    cout << "A(" << x << ") = " << a(x) << '\n';
+    cout << "B(" << x << ") = " << b(x) << '\n';
     return 0;
 }
 

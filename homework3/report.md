@@ -9,7 +9,7 @@
 
 ### 題目與輸入格式
 
-這題也是做多項式，不過這次要改用環狀鏈結串列來存。我先把節點和串列做好，再用它們完成輸入、輸出、複製、加減乘和代入計算。每一項的係數、指數都是整數。
+這題也是做多項式，不過這次要改用環狀鏈結串列來存。我先把節點和串列做好，再用它們完成輸入、輸出、複製、加減乘和代入計算。每一項包含係數與指數。係數可輸入小數，指數使用整數。
 
 輸入時先給項數，後面每兩個數字是一組係數和指數。例如 `3 2 2 -1 1 5 0` 是 2x^2 - x + 5。輸出也照這個格式，不另外印成算式。如果某一項合併後變成零，印出的項數也要減少。
 
@@ -32,7 +32,9 @@ header -> (2, 2) -> (-1, 1) -> (5, 0) -> header
 
 `ChainIterator` 從第一個資料節點開始往後走，碰到表頭就停止。複製、運算和輸出都會用它來讀每一項。
 
-刪除節點時，我沒有馬上把它丟掉，而是先放進 Available List。下次要新增節點就先從這裡拿；沒有可用的節點才用 `new`。程式結束時再把留下的節點釋放。
+支援前置與後置遞增、相等與不等比較。迭代器相減時，從右側節點沿連結向前走到左側節點，回傳走過的步數。若繞回起點仍找不到目標，就視為兩者不屬於同一串列。
+
+依《作業三說明》第 10 至 16 頁使用 Available List。單一節點移除後先放回回收串列。清空多項式時，會用尾指標把整串資料節點接到回收串列前面，再讓表頭指回自己。下一次插入會先重用回收的節點，沒有可重用的節點時才配置新節點。程式結束時釋放回收串列。
 
 ### 各功能的做法
 
@@ -72,14 +74,16 @@ header -> (2, 2) -> (-1, 1) -> (5, 0) -> header
 
 ```cpp
 #include <cmath>
+#include <cstddef>
 #include <iostream>
+#include <stdexcept>
 using namespace std;
 
 struct Term {
-    int coef;
+    double coef;
     int exp;
 
-    Term(int c = 0, int e = 0) : coef(c), exp(e) {}
+    Term(double c = 0, int e = 0) : coef(c), exp(e) {}
 };
 
 template <class T>
@@ -108,8 +112,38 @@ public:
         return *this;
     }
 
+    ChainIterator operator++(int) {
+        ChainIterator previous = *this;
+        ++(*this);
+        return previous;
+    }
+
+    bool operator==(const ChainIterator& other) const {
+        return current == other.current;
+    }
+
     bool operator!=(const ChainIterator& other) const {
-        return current != other.current;
+        return !(*this == other);
+    }
+
+    std::ptrdiff_t operator-(const ChainIterator& other) const {
+        if (*this == other) {
+            return 0;
+        }
+
+        ChainNode<T>* node = other.current;
+        std::ptrdiff_t steps = 0;
+        while (node != nullptr) {
+            node = node->link;
+            ++steps;
+            if (node == current) {
+                return steps;
+            }
+            if (node == other.current) {
+                break;
+            }
+        }
+        throw std::out_of_range("Iterators are not in the same chain");
     }
 };
 
@@ -117,6 +151,7 @@ template <class T>
 class Chain {
 private:
     ChainNode<T>* header;
+    ChainNode<T>* tail;
     int length;
     static ChainNode<T>* available;
 
@@ -142,24 +177,21 @@ public:
     Chain() {
         header = GetNode();
         header->link = header;
+        tail = header;
         length = 0;
     }
 
     Chain(const Chain& other) : Chain() {
-        ChainNode<T>* last = header;
         for (iterator it = other.Begin(); it != other.End(); ++it) {
-            InsertAfter(last, *it);
-            last = last->link;
+            InsertAfter(tail, *it);
         }
     }
 
     Chain& operator=(const Chain& other) {
         if (this != &other) {
             Clear();
-            ChainNode<T>* last = header;
             for (iterator it = other.Begin(); it != other.End(); ++it) {
-                InsertAfter(last, *it);
-                last = last->link;
+                InsertAfter(tail, *it);
             }
         }
         return *this;
@@ -171,12 +203,21 @@ public:
     }
 
     void Clear() {
-        while (header->link != header)
-            EraseAfter(header);
+        if (tail == header)
+            return;
+
+        tail->link = available;
+        available = header->link;
+        header->link = header;
+        tail = header;
+        length = 0;
     }
 
     void InsertAfter(ChainNode<T>* previous, const T& value) {
-        previous->link = GetNode(value, previous->link);
+        ChainNode<T>* inserted = GetNode(value, previous->link);
+        previous->link = inserted;
+        if (previous == tail)
+            tail = inserted;
         length++;
     }
 
@@ -185,6 +226,8 @@ public:
         if (removed == header)
             return;
         previous->link = removed->link;
+        if (removed == tail)
+            tail = previous;
         ReturnNode(removed);
         length--;
     }
@@ -226,7 +269,7 @@ public:
         terms.Clear();
     }
 
-    void AddTerm(int coef, int exp) {
+    void AddTerm(double coef, int exp) {
         if (coef == 0)
             return;
 
@@ -274,12 +317,16 @@ public:
         return result;
     }
 
-    float Evaluate(float x) const {
-        float value = 0;
+    double Evaluate(double x) const {
+        double value = 0;
         for (typename Chain<T>::iterator it = terms.Begin();
              it != terms.End(); ++it)
             value += it->coef * pow(x, it->exp);
         return value;
+    }
+
+    double operator()(double x) const {
+        return Evaluate(x);
     }
 
     friend istream& operator>>(istream& in, Polynomial& p) {
@@ -289,7 +336,8 @@ public:
 
         p.terms.Clear();
         for (int i = 0; i < count; i++) {
-            int coef, exp;
+            double coef;
+            int exp;
             if (!(in >> coef >> exp))
                 return in;
             p.AddTerm(coef, exp);
@@ -329,13 +377,13 @@ int Run() {
     cout << "A - B = " << a - b << '\n';
     cout << "A * B = " << a * b << '\n';
 
-    float x;
+    double x;
     cout << "Enter x: ";
     if (!(cin >> x))
         return 1;
 
-    cout << "A(" << x << ") = " << a.Evaluate(x) << '\n';
-    cout << "B(" << x << ") = " << b.Evaluate(x) << '\n';
+    cout << "A(" << x << ") = " << a(x) << '\n';
+    cout << "B(" << x << ") = " << b(x) << '\n';
     return 0;
 }
 
@@ -392,6 +440,10 @@ A 輸入 `2 3 2 4 0`，B 輸入 `2 -3 2 -4 0`。結果是 `A + B = 0`、`A - B =
 ### 重複指數與不同順序
 
 A 輸入 `4 2 1 3 3 -2 1 5 0`，B 輸入 `1 1 2`。A 裡面的 `2x` 和 `-2x` 會抵銷，最後印出 `A = 2 3 3 5 0`。輸入的順序雖然不是照指數排，輸出還是由大到小。
+
+### 12 月 3 日介面與小數測試
+
+檢查迭代器相等、不等、前後置遞增、同串列距離和不同串列的處理。另測試多項式整串節點回收、回收後重新插入、尾節點刪除、小數係數及 103 組加減乘與代入案例。
 
 ## 效能分析
 

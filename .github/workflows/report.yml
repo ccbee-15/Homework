@@ -1,0 +1,52 @@
+name: Validate Reports on Push
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  restore:
+    if: github.repository == 'ccbee-15/Homework' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.unpack.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: unpack
+        name: Restore the uploaded Homework archive
+        run: |
+          archive=Homework-GitHub.zip
+          [ -f "$archive" ] || exit 0
+          test "$(git hash-object "$archive")" = b5047442ff51c977c388144d92f821836e7ffd32
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          source="$RUNNER_TEMP/Homework"
+          for folder in homework-template homework1 homework2 homework3 homework4; do
+            if [ -e "$folder" ]; then
+              diff -qr "$source/$folder" "$folder"
+            else
+              cp -a "$source/$folder" "$folder"
+            fi
+          done
+          mkdir -p .github/scripts
+          validator=.github/scripts/validator_linux
+          if [ -e "$validator" ]; then
+            cmp "$source/$validator" "$validator"
+          else
+            install -m 755 "$source/$validator" "$validator"
+          fi
+          git add -- homework-template homework1 homework2 homework3 homework4 "$validator"
+          git rm -- "$archive"
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Restore Homework 1–4 from the uploaded archive'
+          git push origin HEAD:refs/heads/main
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  validate-reports:
+    needs: restore
+    if: ${{ !cancelled() && (needs.restore.result == 'success' || needs.restore.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.restore.outputs.revision || github.sha }}
+          persist-credentials: false
+      - name: Validate reports
+        run: ./.github/scripts/validator_linux

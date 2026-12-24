@@ -1,0 +1,27 @@
+name: Publish the December 3 lecture assignment
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/lecture-dec03.yml]
+permissions:
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'ccbee-15/Homework'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          test "$(git hash-object homework3/src/main.cpp)" = 0d7dba508b1849cb042910aad13ab3b659ec02df
+          test "$(git hash-object homework3/report.md)" = 3ef48c081a18a944f907ddf698aa21a3d9df8f86
+          archive="$RUNNER_TEMP/lecture.zip"
+          curl -fsSL --retry 2 'https://raw.githubusercontent.com/ccbee-15/night-work/8359c83400ee1ee4691fb0a43bd9d7b80394dc97/Lecture-Assignments-0917-1001-1203.zip' -o "$archive"
+          test "$(git hash-object "$archive")" = 2293b82bdaebdaf6d2f4cb33a05b79f1627b9b6b
+          unzip -q "$archive" 'Lecture-Assignments-0917-1001-1203/1203/*' -d "$RUNNER_TEMP"
+          stage="$RUNNER_TEMP/Lecture-Assignments-0917-1001-1203/1203"
+          cp "$stage/src/main.cpp" homework3/src/main.cpp
+          cp "$stage/report.md" homework3/report.md
+          ./.github/scripts/validator_linux
+          git add -- homework3/src/main.cpp homework3/report.md
+          git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'Publish the December 3 lecture implementation'
+          git push origin HEAD:refs/heads/main

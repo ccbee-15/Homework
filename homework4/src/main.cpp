@@ -1,5 +1,4 @@
 #include <iostream>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <climits>
@@ -16,6 +15,7 @@ class Matrix;
 class MatrixNode {
     friend class Matrix;
     friend ostream& operator<<(ostream&, const Matrix&);
+    friend void PrintDense(ostream&, const Matrix&);
 private:
     MatrixNode* right;
     MatrixNode* down;
@@ -29,6 +29,7 @@ private:
 class Matrix {
     friend istream& operator>>(istream&, Matrix&);
     friend ostream& operator<<(ostream&, const Matrix&);
+    friend void PrintDense(ostream&, const Matrix&);
 private:
     MatrixNode* headnode;
     MatrixNode** headers;
@@ -270,26 +271,28 @@ int Matrix::matrixCount = 0;
 
 istream& operator>>(istream& input, Matrix& m) {
     string line;
-    int rows, cols;
-    if (!getline(input, line)) {
+    int rows, cols, terms;
+    if (!getline(input >> ws, line)) {
         return input;
     }
     istringstream dimensions(line);
-    if (!(dimensions >> rows >> cols) || !(dimensions >> ws).eof() || rows < 0 || cols < 0) {
+    if (!(dimensions >> rows >> cols >> terms) || !(dimensions >> ws).eof() ||
+        rows < 0 || cols < 0 || terms < 0 || terms > 1LL * rows * cols) {
         input.setstate(ios::failbit);
         return input;
     }
     Matrix temp(rows, cols);
     int lastRow = -1;
     int lastCol = -1;
-    while (getline(input, line)) {
-        if (line.find_first_not_of(" \t\r") == string::npos) {
-            continue;
+    // 讀完指定筆數就停，下一個矩陣或選單可以接著讀。
+    for (int i = 0; i < terms; i++) {
+        if (!getline(input >> ws, line)) {
+            return input;
         }
         istringstream record(line);
         int row, col, value;
         if (!(record >> row >> col >> value) || !(record >> ws).eof() ||
-            row < 0 || row >= rows || col < 0 || col >= cols ||
+            row < 0 || row >= rows || col < 0 || col >= cols || value == 0 ||
             row < lastRow || (row == lastRow && col <= lastCol)) {
             input.setstate(ios::failbit);
             return input;
@@ -298,16 +301,12 @@ istream& operator>>(istream& input, Matrix& m) {
         lastRow = row;
         lastCol = col;
     }
-    if (input.bad()) {
-        return input;
-    }
-    input.clear(input.rdstate() & ~ios::failbit);
     m = temp;
     return input;
 }
 
 ostream& operator<<(ostream& output, const Matrix& m) {
-    output << m.Rows() << ' ' << m.Cols() << '\n';
+    output << m.Rows() << ' ' << m.Cols() << ' ' << m.headnode->triple.value << '\n';
     for (int row = 0; row < m.Rows(); row++) {
         MatrixNode* p = m.headers[row]->right;
         while (p != m.headers[row]) {
@@ -318,43 +317,83 @@ ostream& operator<<(ostream& output, const Matrix& m) {
     return output;
 }
 
-int main(int argc, char* argv[]) {
-    if (argc != 3 && argc != 4) {
-        cerr << "Usage: matrix transpose A.txt\n";
-        cerr << "       matrix add|sub|mul A.txt B.txt\n";
-        return 1;
-    }
-    try {
-        string operation = argv[1];
-        if ((operation == "transpose" && argc != 3) ||
-            (operation != "transpose" &&
-             (argc != 4 || (operation != "add" && operation != "sub" && operation != "mul")))) {
-            throw "Invalid operation or argument count";
-        }
-        Matrix a;
-        ifstream first(argv[2]);
-        if (!first || !(first >> a)) {
-            throw "Invalid matrix file A";
-        }
-        if (operation == "transpose") {
-            cout << a.Transpose();
-        } else {
-            Matrix b;
-            ifstream second(argv[3]);
-            if (!second || !(second >> b)) {
-                throw "Invalid matrix file B";
+void PrintDense(ostream& output, const Matrix& m) {
+    for (int row = 0; row < m.Rows(); row++) {
+        MatrixNode* head = m.headers[row];
+        MatrixNode* p = head->right;
+        for (int col = 0; col < m.Cols(); col++) {
+            if (col != 0) {
+                output << ' ';
             }
-            if (operation == "add") {
-                cout << a + b;
-            } else if (operation == "sub") {
-                cout << a - b;
+            // 走到非零節點的位置才取值，其餘位置顯示 0。
+            if (p != head && p->triple.col == col) {
+                output << p->triple.value;
+                p = p->right;
             } else {
-                cout << a * b;
+                output << 0;
             }
         }
-    } catch (const char* message) {
-        cerr << "Error: " << message << '\n';
+        output << '\n';
+    }
+}
+
+int main() {
+    Matrix a, b;
+    cout << "Matrix A:\n";
+    if (!(cin >> a)) {
+        cerr << "Invalid matrix A\n";
         return 1;
     }
-    return 0;
+    cout << "Matrix B:\n";
+    if (!(cin >> b)) {
+        cerr << "Invalid matrix B\n";
+        return 1;
+    }
+
+    while (true) {
+        cout << "\n1. (A + B)\n"
+             << "2. (A - B)\n"
+             << "3. (A * B)\n"
+             << "4. Transpose\n"
+             << "5. Show A and B\n"
+             << "0. Exit\n"
+             << "Choose: ";
+        string choice;
+        if (!(cin >> choice) || choice == "0") {
+            return 0;
+        }
+        cout << '\n';
+
+        try {
+            if (choice == "1") {
+                PrintDense(cout, a + b);
+            } else if (choice == "2") {
+                PrintDense(cout, a - b);
+            } else if (choice == "3") {
+                PrintDense(cout, a * b);
+            } else if (choice == "4") {
+                cout << "Transpose A or B: ";
+                string target;
+                if (!(cin >> target)) {
+                    return 0;
+                }
+                cout << '\n';
+                if (target == "A" || target == "a") {
+                    PrintDense(cout, a.Transpose());
+                } else if (target == "B" || target == "b") {
+                    PrintDense(cout, b.Transpose());
+                } else {
+                    cout << "Please enter A or B.\n";
+                }
+            } else if (choice == "5") {
+                PrintDense(cout, a);
+                cout << '\n';
+                PrintDense(cout, b);
+            } else {
+                cout << "Invalid choice.\n";
+            }
+        } catch (const char* message) {
+            cout << "Error: " << message << '\n';
+        }
+    }
 }

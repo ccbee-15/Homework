@@ -27,9 +27,9 @@
 
 ### 輸入與輸出
 
-每個檔案存一個矩陣。第一行為 `rows cols`，之後每行一組 `row col value`，讀至檔案結尾。位置從 0 開始，資料先依 row 遞增，同列再依 col 遞增。零值不建立節點，輸出也使用相同格式。
+從鍵盤依序輸入 A、B。每個矩陣的首行為 `rows cols terms`，接著輸入 `terms` 筆 `row col value`。座標從 0 開始，先依列索引排序，同一列再依欄索引排序。程式讀滿指定筆數後，接著讀下一個矩陣或選單。
 
-`operator>>` 先把資料讀入暫存矩陣；檢查成功後才指定給目標矩陣。負尺寸、位置越界、重複位置、未排序及欄位不完整都會讀取失敗。加減法需要相同尺寸；乘法需要 A 的行數等於 B 的列數。整數結果超過 int 範圍時回報錯誤。
+選單 1、2、3 分別執行加、減、乘，4 可選擇轉置 A 或 B，5 顯示 A 和 B，0 離開。畫面透過 `PrintDense()` 顯示完整矩陣，沒有存節點的位置補 0。`operator<<` 仍可輸出三元組，首行包含非零項數。
 
 ### 各函式的做法
 
@@ -49,7 +49,6 @@
 
 ```cpp
 #include <iostream>
-#include <fstream>
 #include <sstream>
 #include <string>
 #include <climits>
@@ -66,6 +65,7 @@ class Matrix;
 class MatrixNode {
     friend class Matrix;
     friend ostream& operator<<(ostream&, const Matrix&);
+    friend void PrintDense(ostream&, const Matrix&);
 private:
     MatrixNode* right;
     MatrixNode* down;
@@ -79,6 +79,7 @@ private:
 class Matrix {
     friend istream& operator>>(istream&, Matrix&);
     friend ostream& operator<<(ostream&, const Matrix&);
+    friend void PrintDense(ostream&, const Matrix&);
 private:
     MatrixNode* headnode;
     MatrixNode** headers;
@@ -320,26 +321,28 @@ int Matrix::matrixCount = 0;
 
 istream& operator>>(istream& input, Matrix& m) {
     string line;
-    int rows, cols;
-    if (!getline(input, line)) {
+    int rows, cols, terms;
+    if (!getline(input >> ws, line)) {
         return input;
     }
     istringstream dimensions(line);
-    if (!(dimensions >> rows >> cols) || !(dimensions >> ws).eof() || rows < 0 || cols < 0) {
+    if (!(dimensions >> rows >> cols >> terms) || !(dimensions >> ws).eof() ||
+        rows < 0 || cols < 0 || terms < 0 || terms > 1LL * rows * cols) {
         input.setstate(ios::failbit);
         return input;
     }
     Matrix temp(rows, cols);
     int lastRow = -1;
     int lastCol = -1;
-    while (getline(input, line)) {
-        if (line.find_first_not_of(" \t\r") == string::npos) {
-            continue;
+    // 讀完指定筆數就停，下一個矩陣或選單可以接著讀。
+    for (int i = 0; i < terms; i++) {
+        if (!getline(input >> ws, line)) {
+            return input;
         }
         istringstream record(line);
         int row, col, value;
         if (!(record >> row >> col >> value) || !(record >> ws).eof() ||
-            row < 0 || row >= rows || col < 0 || col >= cols ||
+            row < 0 || row >= rows || col < 0 || col >= cols || value == 0 ||
             row < lastRow || (row == lastRow && col <= lastCol)) {
             input.setstate(ios::failbit);
             return input;
@@ -348,16 +351,12 @@ istream& operator>>(istream& input, Matrix& m) {
         lastRow = row;
         lastCol = col;
     }
-    if (input.bad()) {
-        return input;
-    }
-    input.clear(input.rdstate() & ~ios::failbit);
     m = temp;
     return input;
 }
 
 ostream& operator<<(ostream& output, const Matrix& m) {
-    output << m.Rows() << ' ' << m.Cols() << '\n';
+    output << m.Rows() << ' ' << m.Cols() << ' ' << m.headnode->triple.value << '\n';
     for (int row = 0; row < m.Rows(); row++) {
         MatrixNode* p = m.headers[row]->right;
         while (p != m.headers[row]) {
@@ -368,45 +367,85 @@ ostream& operator<<(ostream& output, const Matrix& m) {
     return output;
 }
 
-int main(int argc, char* argv[]) {
-    if (argc != 3 && argc != 4) {
-        cerr << "Usage: matrix transpose A.txt\n";
-        cerr << "       matrix add|sub|mul A.txt B.txt\n";
-        return 1;
-    }
-    try {
-        string operation = argv[1];
-        if ((operation == "transpose" && argc != 3) ||
-            (operation != "transpose" &&
-             (argc != 4 || (operation != "add" && operation != "sub" && operation != "mul")))) {
-            throw "Invalid operation or argument count";
-        }
-        Matrix a;
-        ifstream first(argv[2]);
-        if (!first || !(first >> a)) {
-            throw "Invalid matrix file A";
-        }
-        if (operation == "transpose") {
-            cout << a.Transpose();
-        } else {
-            Matrix b;
-            ifstream second(argv[3]);
-            if (!second || !(second >> b)) {
-                throw "Invalid matrix file B";
+void PrintDense(ostream& output, const Matrix& m) {
+    for (int row = 0; row < m.Rows(); row++) {
+        MatrixNode* head = m.headers[row];
+        MatrixNode* p = head->right;
+        for (int col = 0; col < m.Cols(); col++) {
+            if (col != 0) {
+                output << ' ';
             }
-            if (operation == "add") {
-                cout << a + b;
-            } else if (operation == "sub") {
-                cout << a - b;
+            // 走到非零節點的位置才取值，其餘位置顯示 0。
+            if (p != head && p->triple.col == col) {
+                output << p->triple.value;
+                p = p->right;
             } else {
-                cout << a * b;
+                output << 0;
             }
         }
-    } catch (const char* message) {
-        cerr << "Error: " << message << '\n';
+        output << '\n';
+    }
+}
+
+int main() {
+    Matrix a, b;
+    cout << "Matrix A:\n";
+    if (!(cin >> a)) {
+        cerr << "Invalid matrix A\n";
         return 1;
     }
-    return 0;
+    cout << "Matrix B:\n";
+    if (!(cin >> b)) {
+        cerr << "Invalid matrix B\n";
+        return 1;
+    }
+
+    while (true) {
+        cout << "\n1. (A + B)\n"
+             << "2. (A - B)\n"
+             << "3. (A * B)\n"
+             << "4. Transpose\n"
+             << "5. Show A and B\n"
+             << "0. Exit\n"
+             << "Choose: ";
+        string choice;
+        if (!(cin >> choice) || choice == "0") {
+            return 0;
+        }
+        cout << '\n';
+
+        try {
+            if (choice == "1") {
+                PrintDense(cout, a + b);
+            } else if (choice == "2") {
+                PrintDense(cout, a - b);
+            } else if (choice == "3") {
+                PrintDense(cout, a * b);
+            } else if (choice == "4") {
+                cout << "Transpose A or B: ";
+                string target;
+                if (!(cin >> target)) {
+                    return 0;
+                }
+                cout << '\n';
+                if (target == "A" || target == "a") {
+                    PrintDense(cout, a.Transpose());
+                } else if (target == "B" || target == "b") {
+                    PrintDense(cout, b.Transpose());
+                } else {
+                    cout << "Please enter A or B.\n";
+                }
+            } else if (choice == "5") {
+                PrintDense(cout, a);
+                cout << '\n';
+                PrintDense(cout, b);
+            } else {
+                cout << "Invalid choice.\n";
+            }
+        } catch (const char* message) {
+            cout << "Error: " << message << '\n';
+        }
+    }
 }
 ```
 
@@ -417,7 +456,8 @@ int main(int argc, char* argv[]) {
 | 函式 | 時間複雜度 |
 |---|---|
 | 輸入 `>>` | O(h+t)，另加清除目標舊內容的時間 |
-| 輸出 `<<` | O(r+t) |
+| 輸出 << | O(r+t) |
+| 完整矩陣顯示 PrintDense() | O(r×c+r) |
 | 複製建構子 | O(h+t) |
 | 指派 `=` | O(h來源+t來源+h舊+t舊)；自我指派 O(1) |
 | 解構子 | O(h+t)；最後一個矩陣另加 Available List 的釋放時間 O(P) |
@@ -437,97 +477,40 @@ int main(int argc, char* argv[]) {
 
 ## 測試與驗證
 
-### 編譯與執行
+在 PowerShell 編譯並執行：
 
-```text
-g++ -std=c++17 -O2 -Wall -Wextra -pedantic src/main.cpp -o matrix.exe
-matrix.exe add A.txt B.txt
-matrix.exe sub A.txt B.txt
-matrix.exe mul A.txt C.txt
-matrix.exe transpose A.txt
-```
+~~~powershell
+g++ -std=c++17 -Wall -Wextra -pedantic src/main.cpp -o matrix.exe
+./matrix.exe
+~~~
 
-PowerShell 執行檔名前加 `./`，例如 `./matrix.exe add A.txt B.txt`。
+先輸入依課堂照片重組的 A，再輸入照片中的 B，最後輸入 5：
 
-### 測試資料
-
-A.txt：
-
-```text
-2 3
+~~~text
+3 3 3
+0 1 3
+1 1 3
+2 1 4
+3 3 3
 0 0 1
-0 2 2
-1 1 3
-```
+1 1 4
+1 2 3
+5
+~~~
 
-B.txt：
+畫面顯示：
 
-```text
-2 3
-0 0 -1
-1 2 4
-```
+~~~text
+0 3 0
+0 3 0
+0 4 0
 
-C.txt：
+1 0 0
+0 4 3
+0 0 0
+~~~
 
-```text
-3 2
-0 0 4
-1 1 5
-2 0 6
-```
-
-### 實際結果
-
-```text
-matrix add A.txt B.txt
-2 3
-0 2 2
-1 1 3
-1 2 4
-```
-
-```text
-matrix sub A.txt B.txt
-2 3
-0 0 2
-0 2 2
-1 1 3
-1 2 -4
-```
-
-```text
-matrix mul A.txt C.txt
-2 2
-0 0 16
-1 1 15
-```
-
-```text
-matrix transpose A.txt
-3 2
-0 0 1
-1 1 3
-2 0 2
-```
-
-### 測試摘要
-
-測試環境為 Windows GCC 15.2.0，編譯沒有警告。
-
-| 測試項目 | 結果 |
-|---|---|
-| 加、減、乘、轉置與範例手算比對 | 通過 |
-| A-A 成為同尺寸零矩陣 | 通過 |
-| 兩次轉置回到原矩陣 | 通過 |
-| 深複製及自我指派 | 通過 |
-| 空矩陣、全零矩陣及單一非零項 | 通過 |
-| 列行環、表頭環及雙方向節點連結 | 通過 |
-| 尺寸不符、未排序、重複及錯誤輸入 | 通過 |
-| 整數結果超出範圍 | 通過 |
-| Available List 回收及重用 | 通過 |
-| 最後一個矩陣解構後，節點與指標陣列釋放數量 | 與配置數量相同 |
-| 100 組隨機矩陣、四種運算共 400 次比對 | 全部一致 |
+加、減、乘及 A、B 轉置均與手算結果一致，也測試了全零矩陣、拒絕零值三元組及選 0 離開。
 
 ## 申論及開發報告
 
